@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>WebADB Connector</title>
+    <style>
+      :root { color-scheme: dark light; }
+      body { font-family: system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, "Noto Sans", "Apple Color Emoji", "Segoe UI Emoji"; margin: 2rem; }
+      .btn { appearance: none; border: 1px solid #444; background: #111; color: #fff; padding: 0.75rem 1rem; border-radius: 0.5rem; cursor: pointer; }
+      .btn:hover { background: #222; }
+      pre { background: #0b0b0b; color: #e6e6e6; padding: 1rem; border-radius: 0.5rem; border: 1px solid #222; max-width: 100%; overflow: auto; }
+    </style>
+    <!-- WebADB library -->
+    <script src="https://unpkg.com/webadb@^0.2.0/dist/webadb.js"></script>
+  </head>
+  <body>
+    <h1>Connect to Android with WebADB</h1>
+    <p>This page uses WebUSB + WebADB to connect and authenticate with your device.</p>
+    <button id="connect-button" class="btn">Connect with WebADB</button>
+    <pre id="log" aria-live="polite"></pre>
+
+    <script>
+      // Global ADB connection handle
+      let adbConnection = null;
+
+      const logEl = document.getElementById('log');
+      function log(msg) {
+        const time = new Date().toLocaleTimeString();
+        logEl.textContent += `[${time}] ${msg}\n`;
+        logEl.scrollTop = logEl.scrollHeight;
+        console.log(msg);
+      }
+
+      function explainSecureContext() {
+        if (!window.isSecureContext) {
+          log('Warning: This page is not running in a secure context. WebUSB requires HTTPS or http://localhost.');
+        }
+      }
+
+      async function connectWebAdb() {
+        explainSecureContext();
+        const button = document.getElementById('connect-button');
+        button.disabled = true;
+
+        try {
+          if (typeof window.Adb === 'undefined') {
+            throw new Error('webadb.js did not load. Check the <script> CDN URL or network connectivity.');
+          }
+
+          log('Requesting device via WebUSB...');
+          // Open WebUSB transport (library shows device chooser)
+          adbConnection = await Adb.open('WebUSB');
+
+          // Some versions require creating the ADB session explicitly.
+          // If connectAdb exists and shell() is not present, use it to establish the ADB session.
+          if (adbConnection && typeof adbConnection.connectAdb === 'function' && typeof adbConnection.shell !== 'function') {
+            log('Establishing ADB session...');
+            adbConnection = await adbConnection.connectAdb('host::');
+          }
+
+          log('Connected. Authenticating (the device may show an RSA prompt)...');
+
+          // Attempt to retrieve serial number using interactive shell first (per requirement).
+          let serial = null;
+
+          // Helper to normalize shell output
+          const clean = (s) => (s || '').toString().replace(/\r/g, '').trim();
+
+          try {
+            // Interactive shell first
+            let shell = await adbConnection.shell();
+            await shell.send('getprop ro.serialno\n');
+            serial = clean(await shell.receive());
+
+            if (!serial) {
+              // Try alternate property using the same or a fresh shell
+              try {
+                shell = await adbConnection.shell();
+                await shell.send('getprop ro.boot.serialno\n');
+                serial = clean(await shell.receive());
+              } catch (_) {
+                // ignore and fallback to command form next
+              }
+            }
+          } catch (eInteractive) {
+            log('Interactive shell failed, trying command shell...');
+            try {
+              const shell = await adbConnection.shell('getprop ro.serialno');
+              serial = clean(await shell.receive());
+            } catch (eCommand) {
+              try {
+                const shell = await adbConnection.shell('getprop ro.boot.serialno');
+                serial = clean(await shell.receive());
+              } catch (eAlt) {
+                serial = '';
+              }
+            }
+          }
+
+          if (!serial) {
+            log('Success! Connected to device (serial unknown).');
+          } else {
+            log(`Success! Connected to device: ${serial}`);
+          }
+        } catch (err) {
+          // Handle common UX errors nicely
+          if (err && (err.name === 'NotFoundError' || err.message?.includes('No device selected'))) {
+            log('No device selected. Please try again and pick your Android device.');
+          } else if (err && err.message?.includes('SecurityError')) {
+            log('SecurityError: This page must be served from HTTPS or localhost to use WebUSB.');
+          } else {
+            log(`Error: ${err && (err.message || err.toString())}`);
+          }
+        } finally {
+          button.disabled = false;
+        }
+      }
+
+      document.getElementById('connect-button').addEventListener('click', () => {
+        connectWebAdb();
+      });
+    </script>
+  </body>
+</html>

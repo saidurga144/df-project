@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mobile device forensics</title>
+    <!-- Google Font: Poppins -->
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <meta name="description" content="Lovable Generated Project" />
+    <meta name="author" content="Lovable" />
+
+  <meta property="og:title" content="Mobile device forensics" />
+    <meta property="og:description" content="Lovable Generated Project" />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="https://lovable.dev/opengraph-image-p98pqg.png" />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:site" content="@lovable_dev" />
+    <meta name="twitter:image" content="https://lovable.dev/opengraph-image-p98pqg.png" />
+    <!-- Early error capture: run before modules load so we catch import-time failures -->
+    <script>
+      try {
+        window.addEventListener('error', function(ev) {
+          try {
+            var msg = ev && ev.error ? (ev.error.message + '\n\n' + (ev.error.stack || '')) : (ev && ev.message) || String(ev);
+            localStorage.setItem('lastRuntimeError', msg);
+            console.error('earlyError:', msg);
+          } catch (e) {}
+        });
+        window.addEventListener('unhandledrejection', function(ev) {
+          try {
+            var reason = ev && ev.reason;
+            var msg = reason && reason.stack ? (reason.message + '\n\n' + reason.stack) : String(reason);
+            localStorage.setItem('lastRuntimeError', 'UnhandledRejection: ' + msg);
+            console.error('earlyRejection:', msg);
+          } catch (e) {}
+        });
+      } catch (e) {}
+    </script>
+  </head>
+
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

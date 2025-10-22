@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>WebUSB Device Connector</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+      background: #0f1729;
+      color: #e5e7eb;
+      margin: 0;
+      padding: 2rem;
+      line-height: 1.5;
+    }
+    h1 { margin-top: 0; }
+    #connect-button {
+      appearance: none;
+      border: 1px solid #1f2937;
+      background: linear-gradient(180deg, #4db5ff 0%, #66c4ff 100%);
+      color: #0b1222;
+      padding: 0.65rem 1rem;
+      border-radius: 0.5rem;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 10px 24px rgba(77,181,255,0.25);
+    }
+    #connect-button:hover { filter: brightness(1.06); }
+    #log {
+      background: #0b1222;
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 0.5rem;
+      padding: 1rem;
+      margin-top: 1rem;
+      white-space: pre-wrap;
+      max-height: 50vh;
+      overflow: auto;
+      color: #cbd5e1;
+    }
+  </style>
+</head>
+<body>
+  <h1>WebUSB Device Connector</h1>
+  <button id="connect-button">Connect to Phone</button>
+  <pre id="log"></pre>
+
+  <script>
+    function logLine(message, data) {
+      const pre = document.getElementById('log');
+      const time = new Date().toISOString();
+      const line = typeof data !== 'undefined'
+        ? `${time}  ${message} ${typeof data === 'string' ? data : JSON.stringify(data, null, 2)}`
+        : `${time}  ${message}`;
+      pre.textContent += line + '\n';
+      if (typeof data !== 'undefined') {
+        console.log(message, data);
+      } else {
+        console.log(message);
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      const connectBtn = document.getElementById('connect-button');
+
+      connectBtn.addEventListener('click', async () => {
+        logLine('Connect button clicked. Starting WebUSB flow...');
+
+        // a) Check for Support
+        if (!('usb' in navigator)) {
+          logLine('Error: WebUSB is not supported in this browser or context (requires Chrome/Edge over HTTPS or localhost).');
+          return;
+        }
+        logLine('WebUSB is supported.');
+
+        try {
+          // b) Request Device (filter for Google devices: vendorId 0x18d1)
+          const filters = [{ vendorId: 0x18d1 }];
+          logLine('Requesting device with filters:', filters);
+          const device = await navigator.usb.requestDevice({ filters });
+          logLine('Device selected.');
+
+          // c) Log Device Info
+          const basicInfo = {
+            productName: device.productName || '(unknown)',
+            manufacturerName: device.manufacturerName || '(unknown)',
+            serialNumber: device.serialNumber || '(unknown)',
+            vendorId: `0x${device.vendorId?.toString(16)}`,
+            productId: `0x${device.productId?.toString(16)}`
+          };
+          logLine('Selected device info:', basicInfo);
+
+          // d) Connect and Configure
+          logLine('Opening device...');
+          await device.open();
+
+          if (!device.configuration) {
+            logLine('Selecting configuration #1...');
+            await device.selectConfiguration(1);
+          } else {
+            logLine(`Device already configured (configurationValue=${device.configuration.configurationValue}).`);
+          }
+
+          let interfaceNumber = 0;
+          if (device.configuration && device.configuration.interfaces) {
+            const available = device.configuration.interfaces.map(i => i.interfaceNumber);
+            if (!available.includes(0)) {
+              interfaceNumber = available[0] ?? 0;
+            }
+            logLine('Available interfaces:', available);
+          }
+
+          logLine(`Claiming interface #${interfaceNumber}...`);
+          await device.claimInterface(interfaceNumber);
+
+          logLine('Success: Device opened and interface claimed.');
+
+        } catch (err) {
+          logLine('Error during WebUSB flow:', String(err && err.message ? err.message : err));
+        }
+      });
+    });
+  </script>
+</body>
+</html>

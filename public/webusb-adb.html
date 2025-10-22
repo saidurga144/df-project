@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Connect to Phone (ADB Mode)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif; background: #0f1729; color: #e5e7eb; margin: 0; padding: 2rem; line-height: 1.5; }
+    h1 { margin-top: 0; }
+    #connect-button { appearance: none; border: 1px solid #1f2937; background: linear-gradient(180deg, #4db5ff 0%, #66c4ff 100%); color: #0b1222; padding: 0.65rem 1rem; border-radius: 0.5rem; font-weight: 600; cursor: pointer; box-shadow: 0 10px 24px rgba(77,181,255,0.25); }
+    #connect-button:hover { filter: brightness(1.06); }
+    #log { background: #0b1222; border: 1px solid rgba(255,255,255,0.08); border-radius: 0.5rem; padding: 1rem; margin-top: 1rem; white-space: pre-wrap; max-height: 60vh; overflow: auto; color: #cbd5e1; }
+    code { color: #93c5fd; }
+  </style>
+</head>
+<body>
+  <h1>WebUSB Device Connector — ADB Mode</h1>
+  <button id="connect-button">Connect to Phone (ADB Mode)</button>
+  <pre id="log"></pre>
+
+  <script>
+    function logLine(message, data) {
+      const pre = document.getElementById('log');
+      const time = new Date().toISOString();
+      const line = typeof data !== 'undefined' ? `${time}  ${message} ${typeof data === 'string' ? data : JSON.stringify(data, null, 2)}` : `${time}  ${message}`;
+      pre.textContent += line + '\n';
+      if (typeof data !== 'undefined') console.log(message, data); else console.log(message);
+    }
+
+    function viewToHex(view, max = 64) {
+      if (!view) return '<no data>';
+      const len = Math.min(view.byteLength, max);
+      let out = '';
+      for (let i = 0; i < len; i++) out += view.getUint8(i).toString(16).padStart(2, '0') + ' ';
+      return out.trim() + (view.byteLength > max ? ' ...' : '');
+    }
+
+    // --- ADB protocol helpers ---
+    const A_CNXN = 0x4e584e43; // 'CNXN'
+    const A_AUTH = 0x48545541; // 'AUTH'
+    const A_OPEN = 0x4e45504f; // 'OPEN'
+    const A_OKAY = 0x59414b4f; // 'OKAY'
+    const A_CLSE = 0x45534c43; // 'CLSE'
+    const A_WRTE = 0x45545257; // 'WRTE'
+
+    const AUTH_TOKEN = 1;
+    const AUTH_SIGNATURE = 2; // not implemented here
+    const AUTH_RSAPUBLICKEY = 3; // not implemented here
+
+    function toUint32LE(val) {
+      const b = new Uint8Array(4);
+      const v = val >>> 0;
+      b[0] = v & 0xff;
+      b[1] = (v >>> 8) & 0xff;
+      b[2] = (v >>> 16) & 0xff;
+      b[3] = (v >>> 24) & 0xff;
+      return b;
+    }
+
+    function crc32(buf) {
+      // Small CRC32 implementation for ADB payload checksum
+      let table = crc32.table;
+      if (!table) {
+        table = new Uint32Array(256);
+        for (let i = 0; i < 256; i++) {
+          let c = i;
+          for (let k = 0; k < 8; k++) {
+            c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+          }
+          table[i] = c >>> 0;
+        }
+        crc32.table = table;
+      }
+      let crc = 0 ^ (-1);
+      for (let i = 0; i < buf.length; i++) {
+        crc = (crc >>> 8) ^ table[(crc ^ buf[i]) & 0xff];
+      }
+      return (crc ^ (-1)) >>> 0;
+    }
+
+    function makeAdbHeader(command, arg0, arg1, dataLen, dataCrc) {
+      const header = new Uint8Array(24);
+      header.set(toUint32LE(command), 0);
+      header.set(toUint32LE(arg0 >>> 0), 4);
+      header.set(toUint32LE(arg1 >>> 0), 8);
+      header.set(toUint32LE(dataLen >>> 0), 12);
+      header.set(toUint32LE(dataCrc >>> 0), 16);
+      header.set(toUint32LE((command ^ 0xffffffff) >>> 0), 20);
+      return header;
+    }
+
+    function concat(...arrays) {
+      const total = arrays.reduce((n, a) => n + a.length, 0);
+      const out = new Uint8Array(total);
+      let off = 0;
+      for (const a of arrays) { out.set(a, off); off += a.length; }
+      return out;
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      const btn = document.getElementById('connect-button');
+
+      btn.addEventListener('click', async () => {
+        try {
+          if (!('usb' in navigator)) {
+            logLine('Error: WebUSB not supported. Use Chrome/Edge in HTTPS or localhost.');
+            return;
+          }
+
+          // a) Request only Google vendor (0x18d1)
+          const vendorIdGoogle = 0x18d1;
+          logLine('Requesting device with Google vendorId 0x18d1...');
+          const device = await navigator.usb.requestDevice({ filters: [{ vendorId: vendorIdGoogle }] });
+          logLine('Device selected.');
+
+          logLine('Device (pre-open) info:', {
+            productName: device.productName || '(unknown)',
+            manufacturerName: device.manufacturerName || '(unknown)',
+            serialNumber: device.serialNumber || '(unknown)',
+            vendorId: '0x' + device.vendorId.toString(16),
+            productId: '0x' + device.productId.toString(16)
+          });
+
+          // b) Open + select configuration
+          logLine('Opening device...');
+          await device.open();
+
+          if (!device.configuration) {
+            logLine('Selecting configuration #1...');
+            await device.selectConfiguration(1);
+          } else {
+            logLine(`Already configured: configurationValue=${device.configuration.configurationValue}`);
+          }
+
+          if (!device.configuration) {
+            throw new Error('No configuration available after selectConfiguration.');
+          }
+
+          // c) Find ADB interface (0xFF/0x42/0x01) by scanning all alternates
+          const ADB_CLASS = 0xff, ADB_SUBCLASS = 0x42, ADB_PROTOCOL = 0x01;
+          logLine('Scanning for ADB interface (class=0xFF, subclass=0x42, protocol=0x01)...');
+
+          let adbInterfaceNumber = null;
+          let adbAlternate = null;
+          for (const iface of device.configuration.interfaces || []) {
+            for (const alt of iface.alternates || []) {
+              logLine(`Interface #${iface.interfaceNumber} alt=${alt.alternateSetting} -> class=0x${(alt.interfaceClass||0).toString(16)}, subclass=0x${(alt.interfaceSubclass||0).toString(16)}, protocol=0x${(alt.interfaceProtocol||0).toString(16)}`);
+              if (alt.interfaceClass === ADB_CLASS && alt.interfaceSubclass === ADB_SUBCLASS && alt.interfaceProtocol === ADB_PROTOCOL) {
+                adbInterfaceNumber = iface.interfaceNumber;
+                adbAlternate = alt;
+                break;
+              }
+            }
+            if (adbInterfaceNumber !== null) break;
+          }
+
+          if (adbInterfaceNumber === null || !adbAlternate) {
+            logLine('Error: ADB interface not found. Ensure USB Debugging is enabled and authorized.');
+            return;
+          }
+
+          logLine(`Found ADB interface: interfaceNumber=${adbInterfaceNumber}, alternateSetting=${adbAlternate.alternateSetting}`);
+
+          // d) Claim only the ADB interface to avoid protected classes (e.g., MTP/PTP)
+          await device.claimInterface(adbInterfaceNumber);
+          if (typeof adbAlternate.alternateSetting === 'number') {
+            await device.selectAlternateInterface(adbInterfaceNumber, adbAlternate.alternateSetting);
+          }
+          logLine('ADB interface claimed.');
+
+          // Identify endpoints
+          const endpoints = adbAlternate.endpoints || [];
+          const inEp = endpoints.find(ep => ep.direction === 'in' && ep.type === 'bulk') || endpoints.find(ep => ep.direction === 'in');
+          const outEp = endpoints.find(ep => ep.direction === 'out' && ep.type === 'bulk') || endpoints.find(ep => ep.direction === 'out');
+          logLine('ADB endpoints:', endpoints.map(ep => ({ endpointNumber: ep.endpointNumber, direction: ep.direction, type: ep.type, packetSize: ep.packetSize })));
+
+          if (!inEp || !outEp) {
+            logLine('Error: Missing IN/OUT bulk endpoints. Cannot proceed with ADB handshake.');
+            return;
+          }
+
+          // Try a minimal ADB CNXN handshake.
+          // Build CNXN packet: version 0x01000000, maxdata 4096, payload "host::\0"
+          const VERSION = 0x01000000; // ADB protocol version
+          const MAXDATA = 4096;
+          const payload = new TextEncoder().encode('host::\0');
+          const header = makeAdbHeader(A_CNXN, VERSION, MAXDATA, payload.length, crc32(payload));
+          const packet = concat(header, payload);
+          logLine('Sending ADB CNXN...');
+          await device.transferOut(outEp.endpointNumber, packet);
+
+          // Read response header
+          logLine('Waiting for ADB response header (24 bytes)...');
+          const hdrRes = await device.transferIn(inEp.endpointNumber, 24);
+          if (hdrRes.status !== 'ok' || !hdrRes.data || hdrRes.data.byteLength < 24) {
+            logLine('Error: Failed to read ADB response header.');
+            return;
+          }
+          const dv = hdrRes.data;
+          const cmd = dv.getUint32(0, true);
+          const arg0 = dv.getUint32(4, true);
+          const arg1 = dv.getUint32(8, true);
+          const dataLen = dv.getUint32(12, true);
+          const dataCrc = dv.getUint32(16, true);
+          const magic = dv.getUint32(20, true);
+          const magicOk = (cmd ^ 0xffffffff) >>> 0 === magic >>> 0;
+          logLine('ADB response header:', { cmd: '0x' + cmd.toString(16), arg0, arg1, dataLen, dataCrc: '0x' + dataCrc.toString(16), magicOk });
+
+          let dataBuf = null;
+          if (dataLen > 0) {
+            const dataRes = await device.transferIn(inEp.endpointNumber, dataLen);
+            if (dataRes.status === 'ok' && dataRes.data) {
+              dataBuf = new Uint8Array(dataRes.data.buffer.slice(0, dataLen));
+              logLine('ADB response payload:', new TextDecoder().decode(dataBuf));
+            } else {
+              logLine('Warning: No payload data received for ADB response.');
+            }
+          }
+
+          if (cmd === A_CNXN) {
+            logLine('ADB handshake success: CNXN received. Features:', dataBuf ? new TextDecoder().decode(dataBuf) : '(none)');
+          } else if (cmd === A_AUTH) {
+            // Device requires authentication; user must authorize the host key.
+            // Proper handling requires signing the token or sending a public key in Android's format.
+            // In-browser implementation is non-trivial; instruct user accordingly.
+            const authType = arg0; // 1=TOKEN, 2=SIGNATURE, 3=RSAPUBLICKEY
+            logLine('ADB AUTH required. Type:', authType);
+            logLine('Action needed: Accept/authorize the computer on the phone. If already authorized, replug and try again.');
+          } else {
+            logLine('Unexpected ADB command. Handshake not completed.');
+          }
+
+        } catch (err) {
+          logLine('Error during ADB WebUSB flow:', String(err && err.message ? err.message : err));
+        }
+      });
+    });
+  </script>
+</body>
+</html>
